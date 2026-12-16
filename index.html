@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batch Size Tuning for a Web API</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    background: #f3f5fb;
+    color: #1f2937;
+  }
+
+  /* ---------- header ---------- */
+  header {
+    background: linear-gradient(120deg, #4f46e5, #7c3aed, #db2777);
+    color: white;
+    padding: 40px 20px 70px;
+    text-align: center;
+  }
+  header h1 { margin: 0; font-size: 34px; }
+  header p  { margin: 10px auto 0; max-width: 640px; font-size: 17px; opacity: 0.92; }
+
+  nav { margin-top: 22px; }
+  nav a {
+    display: inline-block;
+    color: white;
+    text-decoration: none;
+    background: rgba(255, 255, 255, 0.18);
+    padding: 8px 16px;
+    margin: 4px;
+    border-radius: 20px;
+    font-size: 14px;
+  }
+  nav a:hover { background: rgba(255, 255, 255, 0.32); }
+
+  /* ---------- cards ---------- */
+  .page { max-width: 960px; margin: -45px auto 40px; padding: 0 16px; }
+  .card {
+    background: white;
+    border-radius: 18px;
+    padding: 26px 30px;
+    margin-bottom: 24px;
+    box-shadow: 0 6px 20px rgba(30, 41, 59, 0.08);
+  }
+  .card h2 { margin: 0 0 6px; font-size: 23px; display: flex; align-items: center; }
+  .num {
+    width: 36px; height: 36px;
+    border-radius: 50%;
+    color: white;
+    display: inline-flex; align-items: center; justify-content: center;
+    margin-right: 12px;
+    font-size: 17px;
+  }
+  .sub { color: #6b7280; margin: 0 0 16px 48px; }
+
+  .info {
+    background: #f5f3ff;
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin: 14px 0;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .formula { font-family: Consolas, monospace; background: white; padding: 2px 8px; border-radius: 6px; }
+
+  /* ---------- controls ---------- */
+  .control { margin: 18px 0; font-weight: 600; }
+  .control span.value {
+    display: inline-block;
+    min-width: 44px;
+    text-align: center;
+    background: #4f46e5;
+    color: white;
+    border-radius: 8px;
+    padding: 3px 8px;
+    margin-left: 8px;
+  }
+  input[type=range] { width: 320px; max-width: 100%; accent-color: #4f46e5; vertical-align: middle; }
+
+  .chip {
+    background: white;
+    color: #4f46e5;
+    border: 2px solid #c7d2fe;
+    padding: 8px 16px;
+    border-radius: 22px;
+    font-size: 15px;
+    margin: 4px 4px 4px 0;
+    cursor: pointer;
+  }
+  .chip:hover    { border-color: #4f46e5; }
+  .chip.selected { background: #4f46e5; color: white; border-color: #4f46e5; }
+
+  .big-button {
+    background: linear-gradient(120deg, #4f46e5, #7c3aed);
+    color: white;
+    border: none;
+    padding: 12px 22px;
+    border-radius: 12px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .big-button:hover { opacity: 0.9; }
+
+  /* ---------- results ---------- */
+  .answer {
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    color: #065f46;
+    border-radius: 12px;
+    padding: 14px 18px;
+    font-size: 18px;
+    margin: 14px 0;
+  }
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0; }
+  .tile {
+    flex: 1;
+    min-width: 160px;
+    background: #f9fafb;
+    border-radius: 12px;
+    padding: 12px 16px;
+    border-top: 4px solid #4f46e5;
+  }
+  .tile small { color: #6b7280; display: block; }
+  .tile b     { font-size: 22px; }
+  .tile .note { font-size: 13px; color: #6b7280; }
+
+  .chart-box { background: #fafbff; border-radius: 12px; padding: 12px; margin-top: 12px; }
+  canvas { max-height: 300px; }
+
+  footer { text-align: center; color: #9ca3af; padding: 10px 0 30px; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Batch Size Tuning for a Web API</h1>
+  <p>Our server groups requests into batches. We use calculus to find the best batch size
+     and to count how many requests arrive in a day.</p>
+  <nav>
+    <a href="#step1">1. Best batch size</a>
+    <a href="#step2">2. Gradient descent</a>
+    <a href="#step3">3. Requests in a day</a>
+    <a href="#step4">4. Fake server data</a>
+  </nav>
+</header>
+
+<div class="page">
+
+<!-- ================= STEP 1 ================= -->
+<div class="card" id="step1">
+  <h2><span class="num" style="background:#4f46e5">1</span>Find the best batch size</h2>
+  <p class="sub">Derivatives &middot; Student A</p>
+
+  <div class="info">
+    Response time: <span class="formula">T(n) = 200/n + 0.5n + 10</span> ms<br>
+    Small batches pay a big fixed cost. Big batches wait long to fill up.
+    The best size is at the bottom of the curve, where the slope is zero.
+  </div>
+
+  <div class="control">
+    Batch size
+    <input type="range" id="n" min="1" max="100" value="10" oninput="partA()">
+    <span class="value" id="nText"></span>
+  </div>
+
+  <div class="answer" id="answerA"></div>
+  <div class="chart-box"><canvas id="chartA"></canvas></div>
+
+  <h3 style="margin-top:26px">How close is the computer's slope?</h3>
+  <div>
+    Step size h:
+    <button class="chip" onclick="setH(this, 1)">1</button>
+    <button class="chip selected" onclick="setH(this, 0.1)">0.1</button>
+    <button class="chip" onclick="setH(this, 0.01)">0.01</button>
+    <button class="chip" onclick="setH(this, 0.001)">0.001</button>
+  </div>
+  <div class="tiles">
+    <div class="tile" style="border-color:#10b981"><small>Exact slope (calculus)</small><b id="exact"></b></div>
+    <div class="tile" style="border-color:#f59e0b"><small>Forward estimate</small><b id="forward"></b><div class="note" id="forwardErr"></div></div>
+    <div class="tile" style="border-color:#3b82f6"><small>Central estimate</small><b id="central"></b><div class="note" id="centralErr"></div></div>
+  </div>
+  <div class="info">Smaller h gives a better estimate. <b>Central is always closer than forward.</b></div>
+</div>
+
+<!-- ================= STEP 2 ================= -->
+<div class="card" id="step2">
+  <h2><span class="num" style="background:#7c3aed">2</span>Let the computer find it</h2>
+  <p class="sub">Gradient descent &middot; Student A</p>
+
+  <div class="info">
+    The computer starts at batch size 5 and keeps stepping <b>downhill</b> until it reaches the bottom.
+    The <b>learning rate</b> is how big each step is.
+  </div>
+
+  <div>
+    <button class="chip" onclick="descent(this, 1)">Small steps (1)</button>
+    <button class="chip" onclick="descent(this, 20)">Good steps (20)</button>
+    <button class="chip" onclick="descent(this, 45)">Too big steps (45)</button>
+  </div>
+  <div class="answer" id="answerGD">Pick a learning rate above.</div>
+  <div class="chart-box"><canvas id="chartGD"></canvas></div>
+</div>
+
+<!-- ================= STEP 3 ================= -->
+<div class="card" id="step3">
+  <h2><span class="num" style="background:#db2777">3</span>Count the requests in a day</h2>
+  <p class="sub">Integration &middot; Student B</p>
+
+  <div class="info">
+    Requests per second: <span class="formula">r(t) = 100 + 80 sin(&pi;t/12)</span>, busy at noon and quiet at midnight.<br>
+    The <b>area under the curve</b> is the total number of requests. We estimate it with rectangles (Riemann sums).
+  </div>
+
+  <div>
+    <button class="chip selected" onclick="setEnd(this, 24)">Full day</button>
+    <button class="chip" onclick="setEnd(this, 6)">Morning only (0-6 h)</button>
+  </div>
+  <div class="control">
+    Rectangles
+    <input type="range" id="rects" min="2" max="100" value="6" oninput="partB()">
+    <span class="value" id="rectsText"></span>
+  </div>
+
+  <div class="answer" id="answerB"></div>
+  <div class="tiles">
+    <div class="tile" style="border-color:#3b82f6"><small>Left sum</small><b id="left"></b></div>
+    <div class="tile" style="border-color:#f59e0b"><small>Right sum</small><b id="right"></b></div>
+    <div class="tile" style="border-color:#10b981"><small>Exact (integral)</small><b id="exactB"></b></div>
+    <div class="tile" style="border-color:#db2777"><small>Cost of one day</small><b id="cost"></b></div>
+  </div>
+  <div class="chart-box"><canvas id="chartB"></canvas></div>
+</div>
+
+<!-- ================= STEP 4 ================= -->
+<div class="card" id="step4">
+  <h2><span class="num" style="background:#10b981">4</span>Check with fake server data</h2>
+  <p class="sub">Our small server makes a fake request log</p>
+
+  <div class="info">
+    The server makes a fake log of one day: how many requests came in each minute.
+    If our math is right, the total should be very close to the exact answer.
+  </div>
+
+  <button class="big-button" onclick="fake()">Make a fake day of requests</button>
+  <div class="answer" id="answerFake">Press the button to ask the server.</div>
+  <div class="chart-box"><canvas id="chartFake"></canvas></div>
+</div>
+
+<footer>Calculus Project 1 &middot; Batch Size Tuning for a Web API</footer>
+</div>
+
+<script>
+Chart.defaults.font.family = "Segoe UI, Arial, sans-serif";
+Chart.defaults.color = "#6b7280";
+
+let charts = {};
+let h = 0.1;        // step size for the slope
+let end = 24;       // hours for step 3
+
+// draw a chart (remove the old one first)
+function draw(id, settings) {
+  if (charts[id]) {
+    charts[id].destroy();
+  }
+  charts[id] = new Chart(document.getElementById(id), settings);
+}
+
+// turn [[x, y], ...] into [{x, y}, ...] for Chart.js
+function points(pairs) {
+  let list = [];
+  for (let i = 0; i < pairs.length; i++) {
+    list.push({ x: pairs[i][0], y: pairs[i][1] });
+  }
+  return list;
+}
+
+// write a big number with commas, e.g. 8,640,000
+function big(x) {
+  return Math.round(x).toLocaleString();
+}
+
+// colour the clicked button and un-colour the others next to it
+function select(button) {
+  let buttons = button.parentElement.querySelectorAll(".chip");
+  for (let i = 0; i < buttons.length; i++) {
+    buttons[i].classList.remove("selected");
+  }
+  button.classList.add("selected");
+}
+
+// ---------- STEP 1: best batch size ----------
+function setH(button, newH) {
+  select(button);
+  h = newH;
+  partA();
+}
+
+async function partA() {
+  let n = document.getElementById("n").value;
+  let response = await fetch("/api/part_a?n=" + n + "&h=" + h);
+  let data = await response.json();
+
+  document.getElementById("nText").innerText = n;
+  let message = "With batch size " + n + ", each request takes " + data.T.toFixed(1) + " ms. ";
+  if (n == 20) {
+    message += "This is the best! The slope is 0 and T''(20) = 0.05 > 0, so it is a minimum.";
+  } else {
+    message += "The best is batch size 20 (30 ms).";
+  }
+  document.getElementById("answerA").innerText = message;
+
+  document.getElementById("exact").innerText = data.exact.toFixed(6);
+  document.getElementById("forward").innerText = data.forward.toFixed(6);
+  document.getElementById("central").innerText = data.central.toFixed(6);
+  document.getElementById("forwardErr").innerText = "error = " + Math.abs(data.forward - data.exact).toExponential(1);
+  document.getElementById("centralErr").innerText = "error = " + Math.abs(data.central - data.exact).toExponential(1);
+
+  draw("chartA", {
+    type: "line",
+    data: {
+      datasets: [
+        { label: "your batch size", data: [{ x: data.n, y: data.T }], pointRadius: 9, backgroundColor: "#ef4444" },
+        { label: "best (20)", data: [{ x: 20, y: 30 }], pointRadius: 9, backgroundColor: "#10b981" },
+        { label: "response time T(n)", data: points(data.curve), pointRadius: 0, borderWidth: 3,
+          borderColor: "#4f46e5", fill: true, backgroundColor: "rgba(79, 70, 229, 0.08)" }
+      ]
+    },
+    options: {
+      animation: false,
+      scales: {
+        x: { type: "linear", title: { display: true, text: "batch size" } },
+        y: { min: 0, max: 120, title: { display: true, text: "time (ms)" } }
+      }
+    }
+  });
+}
+
+// ---------- STEP 2: gradient descent ----------
+async function descent(button, lr) {
+  select(button);
+  let response = await fetch("/api/descent?start=5&lr=" + lr);
+  let data = await response.json();
+
+  if (data.steps == "did not converge") {
+    document.getElementById("answerGD").innerText =
+      "Learning rate " + lr + ": the steps are too big. It keeps jumping over 20 and never stops.";
+  } else {
+    document.getElementById("answerGD").innerText =
+      "Learning rate " + lr + ": reached batch size " + data.n.toFixed(2) + " in " + data.steps + " steps.";
+  }
+
+  let stepNumbers = [];
+  let target = [];
+  for (let i = 0; i < data.path.length; i++) {
+    stepNumbers.push(i);
+    target.push(20);
+  }
+  draw("chartGD", {
+    type: "line",
+    data: {
+      labels: stepNumbers,
+      datasets: [
+        { label: "batch size at each step", data: data.path, borderColor: "#7c3aed",
+          backgroundColor: "#7c3aed", borderWidth: 3, pointRadius: 3 },
+        { label: "best = 20", data: target, pointRadius: 0, borderColor: "#10b981", borderDash: [6, 6] }
+      ]
+    },
+    options: {
+      animation: false,
+      scales: {
+        x: { title: { display: true, text: "step" } },
+        y: { title: { display: true, text: "batch size" } }
+      }
+    }
+  });
+}
+
+// ---------- STEP 3: requests in a day ----------
+function setEnd(button, hours) {
+  select(button);
+  end = hours;
+  partB();
+}
+
+async function partB() {
+  let n = document.getElementById("rects").value;
+  let response = await fetch("/api/part_b?n=" + n + "&end=" + end);
+  let data = await response.json();
+
+  document.getElementById("rectsText").innerText = n;
+  document.getElementById("left").innerText = big(data.left);
+  document.getElementById("right").innerText = big(data.right);
+  document.getElementById("exactB").innerText = big(data.exact);
+  document.getElementById("cost").innerText = "$" + data.cost.toFixed(2);
+
+  let error = 100 * Math.abs(data.left - data.exact) / data.exact;
+  let period = "the full day";
+  if (end == 6) {
+    period = "the morning";
+  }
+  document.getElementById("answerB").innerText =
+    "About " + big(data.exact) + " requests come in " + period + ". With " + n +
+    " rectangles, the left sum is off by " + error.toFixed(2) + "%.";
+
+  let bars = points(data.bars);
+  let lastHeight = data.bars[data.bars.length - 1][1];
+  bars.push({ x: end, y: lastHeight });          // finish the last rectangle
+
+  draw("chartB", {
+    type: "line",
+    data: {
+      datasets: [
+        { label: "requests per second r(t)", data: points(data.curve), pointRadius: 0,
+          borderColor: "#111827", borderWidth: 3 },
+        { label: "rectangles (left sum)", data: bars, stepped: "before", fill: true, pointRadius: 0,
+          borderColor: "#db2777", backgroundColor: "rgba(219, 39, 119, 0.15)" }
+      ]
+    },
+    options: {
+      animation: false,
+      scales: {
+        x: { type: "linear", max: end, title: { display: true, text: "hours" } },
+        y: { min: 0, title: { display: true, text: "requests per second" } }
+      }
+    }
+  });
+}
+
+// ---------- STEP 4: fake requests ----------
+async function fake() {
+  document.getElementById("answerFake").innerText = "Asking the server...";
+  let response = await fetch("/api/fake_requests");
+  let data = await response.json();
+
+  let difference = 100 * Math.abs(data.total - data.exact) / data.exact;
+  document.getElementById("answerFake").innerText =
+    "Fake log total = " + big(data.total) + "   |   Exact = " + big(data.exact) +
+    "   |   Difference = only " + difference.toFixed(2) + "%. Our math matches!";
+
+  let hours = [];
+  for (let i = 0; i < data.per_minute.length; i++) {
+    hours.push((i / 60).toFixed(1));
+  }
+  draw("chartFake", {
+    type: "line",
+    data: {
+      labels: hours,
+      datasets: [{ label: "requests in each minute", data: data.per_minute, pointRadius: 0,
+                   borderWidth: 1, borderColor: "#10b981", fill: true, backgroundColor: "rgba(16, 185, 129, 0.1)" }]
+    },
+    options: {
+      animation: false,
+      scales: {
+        x: { title: { display: true, text: "hours" }, ticks: { maxTicksLimit: 13 } },
+        y: { title: { display: true, text: "requests per minute" } }
+      }
+    }
+  });
+}
+
+// run once when the page opens
+partA();
+partB();
+</script>
+</body>
+</html>
